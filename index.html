@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>블루바이크 무료 전기자전거 지도</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans KR"', 'Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        bluebikes: {
+                            navy: '#0F2D52',
+                            cyan: '#009CDE',
+                            light: '#E6F5FC',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        html, body {
+            height: 100dvh;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: "Noto Sans KR", "Inter", sans-serif;
+        }
+        #map {
+            width: 100%;
+            height: 100dvh;
+            z-index: 1;
+        }
+        .leaflet-control-attribution {
+            font-size: 10px !important;
+            background: rgba(255, 255, 255, 0.75) !important;
+            backdrop-filter: blur(4px);
+        }
+        /* 내 위치 펄스 애니메이션 마커 */
+        .user-pulse-wrapper {
+            position: relative;
+            width: 32px;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: grab;
+        }
+        .user-pulse-wrapper:active {
+            cursor: grabbing;
+        }
+        .user-pulse-ring {
+            position: absolute;
+            width: 40px;
+            height: 40px;
+            border-radius: 9999px;
+            background-color: rgba(0, 156, 222, 0.35);
+            animation: pulseRing 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        .user-pulse-dot {
+            position: relative;
+            width: 18px;
+            height: 18px;
+            border-radius: 9999px;
+            background-color: #009CDE;
+            border: 3px solid #ffffff;
+            box-shadow: 0 2px 8px rgba(15, 45, 82, 0.55);
+        }
+        @keyframes pulseRing {
+            0% { transform: scale(0.5); opacity: 0.9; }
+            80%, 100% { transform: scale(1.65); opacity: 0; }
+        }
+        /* 전기자전거 전용 스테이션 핀 배지 */
+        .ebike-pin {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            padding: 4px 9px;
+            border-radius: 9999px;
+            background: #10B981;
+            color: #ffffff;
+            font-weight: 800;
+            font-size: 12px;
+            line-height: 1;
+            border: 2.5px solid #ffffff;
+            box-shadow: 0 4px 10px rgba(6, 78, 59, 0.35);
+            white-space: nowrap;
+            transition: transform 0.18s ease, background-color 0.18s ease;
+        }
+        .ebike-pin::after {
+            content: '';
+            position: absolute;
+            bottom: -5px;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 5px 5px 0;
+            border-style: solid;
+            border-color: #ffffff transparent transparent transparent;
+        }
+        .ebike-pin.selected {
+            background: #0F2D52;
+            border-color: #34D399;
+            transform: scale(1.22);
+            z-index: 999 !important;
+            box-shadow: 0 6px 16px rgba(15, 45, 82, 0.55);
+        }
+        /* 일반 스테이션 핀 배지 (전체 보기 모드용) */
+        .standard-pin {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            padding: 4px 8px;
+            border-radius: 9999px;
+            background: #009CDE;
+            color: #ffffff;
+            font-weight: 800;
+            font-size: 11px;
+            line-height: 1;
+            border: 2px solid #ffffff;
+            box-shadow: 0 3px 8px rgba(15, 45, 82, 0.3);
+            white-space: nowrap;
+            transition: transform 0.18s ease, background-color 0.18s ease;
+        }
+        .standard-pin::after {
+            content: '';
+            position: absolute;
+            bottom: -5px;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 5px 5px 0;
+            border-style: solid;
+            border-color: #ffffff transparent transparent transparent;
+        }
+        .standard-pin.selected {
+            background: #0F2D52;
+            border-color: #38BDF8;
+            transform: scale(1.22);
+            z-index: 999 !important;
+            box-shadow: 0 6px 16px rgba(15, 45, 82, 0.55);
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased select-none">
+
+    <!-- 전체 화면 지도 컨테이너 -->
+    <div id="map"></div>
+
+    <!-- 상단 플로팅 컨트롤 패널 -->
+    <header class="fixed top-0 left-0 right-0 z-[1000] pointer-events-none p-3 sm:p-4">
+        <div class="max-w-xl mx-auto space-y-2 pointer-events-auto">
+            <!-- 메인 상태 & 새로고침 바 -->
+            <div class="bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                        <span id="headerModeIcon" class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-bluebikes-cyan text-white text-xs font-bold shadow-xs">
+                            🚲
+                        </span>
+                        <h1 id="headerTitle" class="text-sm sm:text-base font-extrabold text-bluebikes-navy truncate">
+                            블루바이크 스테이션 지도
+                        </h1>
+                        <span id="matchBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-sky-100 text-bluebikes-navy">
+                            0곳
+                        </span>
+                    </div>
+                    <p id="statusSubtitle" class="text-[11px] text-slate-500 truncate mt-0.5 pl-7">
+                        실시간 데이터 불러오는 중...
+                    </p>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button id="tipToggleBtn" type="button" title="이용 안내"
+                        class="w-9 h-9 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 flex items-center justify-center text-sm font-bold transition-colors">
+                        💡
+                    </button>
+                    <button id="refreshBtn" type="button"
+                        class="flex items-center gap-1 bg-bluebikes-navy hover:bg-slate-800 active:scale-95 text-white text-xs font-bold px-3 py-2.5 rounded-xl shadow transition-all">
+                        <svg id="refreshIcon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                        <span>새로고침</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 보기 모드 전환 바 (항상 전체 스테이션 표시) -->
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <!-- 전체 대여 vs 무료 전기자전거 전용 필터 토글 -->
+                <div class="flex items-center bg-white/95 backdrop-blur-md rounded-xl p-1 shadow-md border border-slate-200/80 shrink-0">
+                    <button type="button" id="modeAllBtn" class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all">
+                        🚲 전체 대여
+                    </button>
+                    <button type="button" id="modeFreeEbikeBtn" class="px-2.5 py-1 rounded-lg text-xs font-bold transition-all">
+                        ⚡ 무료 전기만
+                    </button>
+                </div>
+            </div>
+
+            <!-- Classic Mode 주의사항 토글 배너 -->
+            <div id="tipBanner" class="hidden bg-amber-50/95 backdrop-blur-md border border-amber-300 rounded-2xl p-3 shadow-lg text-xs text-amber-950 space-y-1">
+                <div class="flex items-center justify-between">
+                    <span class="font-bold">💡 무료 대여(Classic Mode) & 위치 설정 팁</span>
+                    <button type="button" onclick="document.getElementById('tipBanner').classList.add('hidden')" class="text-amber-700 font-bold px-1.5">✕</button>
+                </div>
+                <p class="text-[11px] text-amber-900 leading-relaxed">
+                    • <strong>위치 미세 조정:</strong> 지도의 원하는 곳을 터치하거나 파란 내 위치 핀을 드래그하면 출발점을 직접 맞출 수 있습니다.<br>
+                    • 잠금 해제 전 블루바이크 공식 앱에 <strong>$0/min</strong> 또는 <strong>Classic Mode</strong>가 표시되는지 확인하세요.
+                </p>
+            </div>
+
+            <!-- 위치 직접 조정 안내 배지 -->
+            <div id="locationGuideToast" class="flex items-center justify-between gap-2 bg-slate-900/85 backdrop-blur-md text-white text-[11px] px-3 py-2 rounded-xl shadow-md">
+                <span id="locationGuideText" class="leading-snug">👆 지도를 터치하거나 파란 핀을 드래그해 출발 위치를 직접 맞출 수 있습니다</span>
+                <button type="button" onclick="document.getElementById('locationGuideToast').classList.add('hidden')" class="text-slate-300 hover:text-white font-bold px-1 shrink-0">✕</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 우측 플로팅 지도 액션 버튼 -->
+    <div id="mapFloatingControls" class="fixed right-3 sm:right-5 bottom-44 z-[900] flex flex-col items-end gap-2 transition-all duration-300">
+        <button id="fitAllBtn" type="button" title="주변 스테이션 한눈에 보기"
+            class="bg-white/95 backdrop-blur-md hover:bg-slate-50 active:scale-95 text-slate-700 border border-slate-200/90 shadow-lg rounded-2xl px-3 py-2.5 flex items-center gap-1.5 text-xs font-bold transition-all">
+            <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+            </svg>
+            <span>전체보기</span>
+        </button>
+
+        <button id="myLocationBtn" type="button" title="내 위치 다시 찾기"
+            class="bg-white/95 backdrop-blur-md hover:bg-slate-50 active:scale-95 text-bluebikes-navy border border-slate-200/90 shadow-lg rounded-2xl px-3 py-2.5 flex items-center gap-1.5 text-xs font-bold transition-all">
+            <svg class="w-4 h-4 text-bluebikes-cyan" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0013 3.06V1h-2v2.06A8.994 8.994 0 003.06 11H1v2h2.06A8.994 8.994 0 0011 20.94V23h2v-2.06A8.994 8.994 0 0020.94 13H23v-2h-2.06z" />
+            </svg>
+            <span>📍 내 위치 다시 찾기</span>
+        </button>
+    </div>
+
+    <!-- 하단 바텀 시트 / 선택 스테이션 상세 카드 -->
+    <section class="fixed bottom-0 left-0 right-0 z-[1000] pointer-events-none px-3 pb-3 sm:px-4 sm:pb-4">
+        <div class="max-w-xl mx-auto pointer-events-auto">
+
+            <!-- 1) 핀을 클릭했을 때 나타나는 선택 스테이션 상세 카드 -->
+            <div id="selectedCard" class="hidden bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 space-y-3 transition-all">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-1.5 mb-1">
+                            <span id="cardModeBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800">
+                                ⚡ 무료 Classic Mode
+                            </span>
+                            <span id="cardRankBadge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-bluebikes-light text-bluebikes-navy">
+                                도보 거리순 #1
+                            </span>
+                        </div>
+                        <h2 id="cardStationName" class="text-base sm:text-lg font-extrabold text-slate-900 leading-snug break-words">
+                            스테이션 이름
+                        </h2>
+                    </div>
+
+                    <button id="closeCardBtn" type="button" aria-label="닫기"
+                        class="shrink-0 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-sm font-bold transition-colors">
+                        ✕
+                    </button>
+                </div>
+
+                <!-- 핵심 정보 요약 -->
+                <div class="grid grid-cols-3 gap-2 bg-slate-50 rounded-2xl p-2.5 border border-slate-100 text-center">
+                    <div>
+                        <div class="text-[11px] font-medium text-slate-500">예상 도보</div>
+                        <div id="cardWalkTime" class="text-sm sm:text-base font-extrabold text-bluebikes-navy mt-0.5">
+                            약 5분
+                        </div>
+                    </div>
+                    <div class="border-x border-slate-200/80">
+                        <div class="text-[11px] font-medium text-slate-500">도보 거리</div>
+                        <div id="cardWalkDist" class="text-sm sm:text-base font-extrabold text-slate-800 mt-0.5">
+                            약 400m
+                        </div>
+                    </div>
+                    <div>
+                        <div class="text-[11px] font-medium text-slate-500">가용 자전거</div>
+                        <div id="cardBikeSummary" class="text-sm sm:text-base font-extrabold text-emerald-600 mt-0.5">
+                            ⚡ 2대
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between text-xs text-slate-500 px-1">
+                    <span id="cardClassicStatus">일반: <strong class="text-slate-800">0대</strong> · 전기: <strong class="text-emerald-700">2대</strong></span>
+                    <span>빈 도크: <strong id="cardDocksCount" class="text-slate-800">12개</strong></span>
+                </div>
+
+                <!-- 도보 길찾기 버튼 -->
+                <div class="grid grid-cols-2 gap-2 pt-0.5">
+                    <a id="googleNavLink" href="#" target="_blank" rel="noopener noreferrer"
+                        class="flex items-center justify-center gap-1.5 py-3 px-3 rounded-2xl bg-bluebikes-navy hover:bg-slate-800 active:scale-[0.98] text-white text-xs sm:text-sm font-bold shadow-sm transition-all">
+                        <span>🗺️ Google 도보 길찾기</span>
+                    </a>
+                    <a id="appleNavLink" href="#" target="_blank" rel="noopener noreferrer"
+                        class="flex items-center justify-center gap-1.5 py-3 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-800 border border-slate-200 text-xs sm:text-sm font-bold transition-all">
+                        <span>🧭 Apple 도보 길찾기</span>
+                    </a>
+                </div>
+            </div>
+
+            <!-- 2) 기본 하단 요약 & 접이식 가까운 스테이션 목록 서랍 -->
+            <div id="bottomDrawer" class="bg-white/95 backdrop-blur-md rounded-3xl shadow-xl border border-slate-200/90 overflow-hidden transition-all">
+                <button id="drawerToggleBtn" type="button"
+                    class="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50/80 transition-colors">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2">
+                            <span id="locationSourcePill" class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-100 text-sky-800">
+                                📍 위치 확인중
+                            </span>
+                            <span id="nearestQuickText" class="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                                주변 스테이션 탐색 중...
+                            </span>
+                        </div>
+                    </div>
+                    <div class="shrink-0 flex items-center gap-1 text-xs font-bold text-bluebikes-cyan">
+                        <span id="drawerToggleLabel">목록 보기</span>
+                        <svg id="drawerChevron" class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M5 15l7-7 7 7" />
+                        </svg>
+                    </div>
+                </button>
+
+                <div id="drawerListContainer" class="hidden max-h-60 overflow-y-auto border-t border-slate-100 divide-y divide-slate-100">
+                </div>
+            </div>
+
+        </div>
+    </section>
+
+    <!-- 초기 로딩 오버레이 -->
+    <div id="loadingOverlay" class="fixed inset-0 z-[2000] bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl p-6 max-w-xs w-full text-center shadow-2xl space-y-3">
+            <div class="w-10 h-10 border-4 border-emerald-100 border-t-emerald-500 rounded-full animate-spin mx-auto"></div>
+            <p class="text-sm font-bold text-slate-800">실시간 스테이션 지도를 불러오는 중</p>
+            <p class="text-xs text-slate-500">전기자전거만 남은 스테이션을 찾고 있습니다...</p>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. 전역 상태 변수 및 API 엔드포인트
+        // ==========================================
+        const STATION_INFO_URL = 'https://gbfs.bluebikes.com/gbfs/en/station_information.json';
+        const STATION_STATUS_URL = 'https://gbfs.bluebikes.com/gbfs/en/station_status.json';
+
+        let map = null;
+        let userMarker = null;
+        let accuracyCircle = null;
+        let routeLine = null;
+        let stationMarkersLayer = null;
+
+        let allAvailableStations = [];
+        let filteredStations = [];
+        let selectedStationId = null;
+
+        let onlyFreeEbikeMode = false; // 기본: 전체 대여 가능 스테이션 보기
+        let isDrawerOpen = false;
+        let geoWatchId = null;
+
+        // 기본 초기 좌표 (GPS 수신 전까지 표시되는 Cambridge/MIT 중심부)
+        let userLocation = {
+            lat: 42.3629,
+            lon: -71.0839,
+            name: '기본 위치',
+            isGps: false,
+            accuracy: null
+        };
+
+        // ==========================================
+        // 2. 거리 및 도보 시간 계산 유틸리티
+        // ==========================================
+        function getStraightMeters(lat1, lon1, lat2, lon2) {
+            const R = 6371000;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return R * c;
+        }
+
+        // 직선 거리에 보행 우회 계수(1.25)를 곱해 실제 도보 거리 및 시간(분속 75m) 추정
+        function getWalkMetrics(straightMeters) {
+            const walkMeters = Math.round(straightMeters * 1.25);
+            const walkMinutes = Math.max(1, Math.round(walkMeters / 75));
+            const distText = walkMeters >= 1000
+                ? `약 ${(walkMeters / 1000).toFixed(1)}km`
+                : `약 ${walkMeters}m`;
+            return {
+                walkMeters,
+                walkMinutes,
+                timeText: `약 ${walkMinutes}분`,
+                distText
+            };
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        // ==========================================
+        // 3. 지도 초기화 및 내 위치 마커 관리
+        // ==========================================
+        function initMap() {
+            map = L.map('map', {
+                center: [userLocation.lat, userLocation.lon],
+                zoom: 15,
+                zoomControl: false
+            });
+
+            // API 키나 도메인 제한이 없는 ESRI World Street Map 타일 적용
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                attribution: 'Tiles &copy; Esri &mdash; Bluebikes GBFS',
+                maxZoom: 19
+            }).addTo(map);
+
+            stationMarkersLayer = L.layerGroup().addTo(map);
+
+            // 지도를 클릭하면 출발 위치(내 위치)를 수동으로 미세 조정
+            map.on('click', (e) => {
+                setManualLocation(e.latlng.lat, e.latlng.lng);
+            });
+
+            setTimeout(() => {
+                if (map) map.invalidateSize();
+            }, 150);
+
+            updateUserMarker(true);
+        }
+
+        function setManualLocation(lat, lon) {
+            if (geoWatchId !== null && navigator.geolocation) {
+                navigator.geolocation.clearWatch(geoWatchId);
+                geoWatchId = null;
+            }
+            userLocation = {
+                lat,
+                lon,
+                name: '지정한 출발 위치',
+                isGps: false,
+                accuracy: null
+            };
+            document.getElementById('locationGuideToast').classList.add('hidden');
+            updateUserMarker(false);
+            refreshFilteredView(false);
+        }
+
+        function updateUserMarker(centerMap = false) {
+            if (!map) return;
+
+            const userIcon = L.divIcon({
+                className: '',
+                html: `<div class="user-pulse-wrapper" title="드래그하여 출발 위치 조정">
+                           <div class="user-pulse-ring"></div>
+                           <div class="user-pulse-dot"></div>
+                       </div>`,
+                iconSize: [32, 32],
+                iconAnchor: [16, 16]
+            });
+
+            if (!userMarker) {
+                userMarker = L.marker([userLocation.lat, userLocation.lon], {
+                    icon: userIcon,
+                    draggable: true,
+                    zIndexOffset: 1000
+                }).addTo(map);
+
+                userMarker.on('dragend', () => {
+                    const pos = userMarker.getLatLng();
+                    setManualLocation(pos.lat, pos.lng);
+                });
+            } else {
+                userMarker.setLatLng([userLocation.lat, userLocation.lon]);
+            }
+
+            // GPS 정확도 오차 반경 표시
+            if (accuracyCircle) {
+                map.removeLayer(accuracyCircle);
+                accuracyCircle = null;
+            }
+            if (userLocation.isGps && userLocation.accuracy && userLocation.accuracy > 25) {
+                accuracyCircle = L.circle([userLocation.lat, userLocation.lon], {
+                    radius: Math.min(userLocation.accuracy, 500),
+                    color: '#009CDE',
+                    weight: 1.5,
+                    fillColor: '#009CDE',
+                    fillOpacity: 0.1
+                }).addTo(map);
+            }
+
+            const pill = document.getElementById('locationSourcePill');
+            if (userLocation.isGps) {
+                const accLabel = userLocation.accuracy ? ` (±${Math.round(userLocation.accuracy)}m)` : '';
+                pill.textContent = `📍 GPS 내 위치${accLabel}`;
+                pill.className = 'inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-800';
+            } else {
+                pill.textContent = `📌 ${userLocation.name}`;
+                pill.className = 'inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-100 text-sky-800';
+            }
+
+            if (centerMap) {
+                map.setView([userLocation.lat, userLocation.lon], 15);
+            }
+        }
+
+        // ==========================================
+        // 4. 블루바이크 실시간 GBFS 데이터 조회
+        // ==========================================
+        async function fetchBluebikesData() {
+            const refreshIcon = document.getElementById('refreshIcon');
+            const subtitle = document.getElementById('statusSubtitle');
+            refreshIcon.classList.add('animate-spin');
+
+            try {
+                const ts = Date.now();
+                const [infoRes, statusRes] = await Promise.all([
+                    fetch(`${STATION_INFO_URL}?_=${ts}`),
+                    fetch(`${STATION_STATUS_URL}?_=${ts}`)
+                ]);
+
+                if (!infoRes.ok || !statusRes.ok) {
+                    throw new Error('블루바이크 서버 응답 오류');
+                }
+
+                const infoJson = await infoRes.json();
+                const statusJson = await statusRes.json();
+
+                const infoMap = new Map();
+                (infoJson.data?.stations || []).forEach(st => {
+                    infoMap.set(String(st.station_id), st);
+                });
+
+                const parsed = [];
+                (statusJson.data?.stations || []).forEach(st => {
+                    const info = infoMap.get(String(st.station_id));
+                    if (!info) return;
+
+                    const isRenting = st.is_renting === 1 || st.is_renting === true;
+                    const isInstalled = st.is_installed === 1 || st.is_installed === true;
+                    if (!isRenting || !isInstalled) return;
+
+                    const totalBikes = Number(st.num_bikes_available || 0);
+                    const ebikes = Number(st.num_ebikes_available || 0);
+                    const classicBikes = Math.max(0, totalBikes - ebikes);
+                    const docks = Number(st.num_docks_available || 0);
+
+                    if (totalBikes <= 0) return;
+
+                    // 일반 자전거 0대이고 전기자전거만 1대 이상 남은 스테이션 = 무료 Classic Mode 대상
+                    const isFreeEbikeOnly = (classicBikes === 0 && ebikes > 0);
+
+                    parsed.push({
+                        id: String(st.station_id),
+                        name: info.name || '이름 없는 스테이션',
+                        lat: Number(info.lat),
+                        lon: Number(info.lon),
+                        totalBikes,
+                        classicBikes,
+                        ebikes,
+                        docks,
+                        isFreeEbikeOnly
+                    });
+                });
+
+                allAvailableStations = parsed;
+
+                const nowStr = new Date().toLocaleTimeString('ko-KR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit'
+                });
+                subtitle.textContent = `업데이트 ${nowStr} · 핀을 눌러 도보 거리 확인`;
+
+                refreshFilteredView(false);
+            } catch (err) {
+                console.error(err);
+                subtitle.textContent = '데이터 불러오기 실패 · 새로고침을 눌러주세요';
+            } finally {
+                refreshIcon.classList.remove('animate-spin');
+                const overlay = document.getElementById('loadingOverlay');
+                if (overlay) overlay.classList.add('hidden');
+            }
+        }
+
+        // ==========================================
+        // 5. 필터링, 마커 렌더링, 선택 카드 및 하단 목록 UI
+        // ==========================================
+        function refreshFilteredView(autoFit = false) {
+            // 현재 위치 기준 거리/도보 시간 재계산 및 정렬 (항상 전체 스테이션 표시)
+            const enriched = allAvailableStations
+                .filter(st => !onlyFreeEbikeMode || st.isFreeEbikeOnly)
+                .map(st => {
+                    const straightMeters = getStraightMeters(userLocation.lat, userLocation.lon, st.lat, st.lon);
+                    const walk = getWalkMetrics(straightMeters);
+                    return { ...st, straightMeters, ...walk };
+                })
+                .sort((a, b) => a.walkMeters - b.walkMeters);
+
+            filteredStations = enriched;
+
+            document.getElementById('matchBadge').textContent = `${filteredStations.length}곳`;
+
+            renderStationMarkers();
+            renderDrawerList();
+            updateNearestSummary();
+
+            if (selectedStationId) {
+                const updatedSelected = filteredStations.find(s => s.id === selectedStationId);
+                if (updatedSelected) {
+                    selectStation(updatedSelected, false);
+                } else {
+                    clearSelection();
+                }
+            }
+
+            if (autoFit) {
+                fitMapToNearbyStations();
+            }
+        }
+
+        function renderStationMarkers() {
+            if (!stationMarkersLayer) return;
+            stationMarkersLayer.clearLayers();
+
+            filteredStations.forEach(st => {
+                const isSelected = st.id === selectedStationId;
+                let pinHtml = '';
+
+                if (st.isFreeEbikeOnly) {
+                    pinHtml = `<div class="ebike-pin ${isSelected ? 'selected' : ''}">⚡ ${st.ebikes}</div>`;
+                } else {
+                    const label = st.ebikes > 0
+                        ? `🚲${st.classicBikes} ⚡${st.ebikes}`
+                        : `🚲 ${st.classicBikes}`;
+                    pinHtml = `<div class="standard-pin ${isSelected ? 'selected' : ''}">${label}</div>`;
+                }
+
+                const icon = L.divIcon({
+                    className: '',
+                    html: pinHtml,
+                    iconSize: [54, 26],
+                    iconAnchor: [27, 26]
+                });
+
+                const marker = L.marker([st.lat, st.lon], {
+                    icon,
+                    zIndexOffset: isSelected ? 900 : (st.isFreeEbikeOnly ? 300 : 100)
+                });
+
+                marker.on('click', (e) => {
+                    L.DomEvent.stopPropagation(e);
+                    selectStation(st, true);
+                });
+
+                marker.addTo(stationMarkersLayer);
+            });
+        }
+
+        function selectStation(st, panToStation = true) {
+            selectedStationId = st.id;
+            renderStationMarkers();
+
+            // 내 위치와 선택 스테이션 사이 점선 경로 그리기
+            if (routeLine) {
+                map.removeLayer(routeLine);
+            }
+            routeLine = L.polyline(
+                [[userLocation.lat, userLocation.lon], [st.lat, st.lon]],
+                {
+                    color: st.isFreeEbikeOnly ? '#10B981' : '#009CDE',
+                    weight: 4,
+                    dashArray: '7, 8',
+                    opacity: 0.9
+                }
+            ).addTo(map);
+
+            if (panToStation && map) {
+                const bounds = L.latLngBounds([
+                    [userLocation.lat, userLocation.lon],
+                    [st.lat, st.lon]
+                ]);
+                map.fitBounds(bounds, { padding: [95, 95], maxZoom: 16 });
+            }
+
+            const rank = filteredStations.findIndex(item => item.id === st.id) + 1;
+            const modeBadge = document.getElementById('cardModeBadge');
+            if (st.isFreeEbikeOnly) {
+                modeBadge.textContent = '⚡ 무료 Classic Mode';
+                modeBadge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800';
+            } else {
+                modeBadge.textContent = '🚲 일반 대여 스테이션';
+                modeBadge.className = 'inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-sky-100 text-sky-800';
+            }
+
+            document.getElementById('cardRankBadge').textContent = `도보 거리순 #${rank}`;
+            document.getElementById('cardStationName').textContent = st.name;
+            document.getElementById('cardWalkTime').textContent = st.timeText;
+            document.getElementById('cardWalkDist').textContent = st.distText;
+
+            const bikeSummary = document.getElementById('cardBikeSummary');
+            if (st.isFreeEbikeOnly) {
+                bikeSummary.textContent = `⚡ ${st.ebikes}대`;
+                bikeSummary.className = 'text-sm sm:text-base font-extrabold text-emerald-600 mt-0.5';
+            } else {
+                bikeSummary.textContent = st.ebikes > 0 ? `🚲${st.classicBikes} · ⚡${st.ebikes}` : `🚲 ${st.classicBikes}대`;
+                bikeSummary.className = 'text-sm sm:text-base font-extrabold text-bluebikes-cyan mt-0.5';
+            }
+
+            document.getElementById('cardClassicStatus').innerHTML =
+                `일반: <strong class="text-slate-800">${st.classicBikes}대</strong> · 전기: <strong class="text-emerald-700">${st.ebikes}대</strong>`;
+            document.getElementById('cardDocksCount').textContent = `${st.docks}개`;
+
+            document.getElementById('googleNavLink').href =
+                `https://www.google.com/maps/dir/?api=1&origin=${userLocation.lat},${userLocation.lon}&destination=${st.lat},${st.lon}&travelmode=walking`;
+            document.getElementById('appleNavLink').href =
+                `https://maps.apple.com/?saddr=${userLocation.lat},${userLocation.lon}&daddr=${st.lat},${st.lon}&dirflg=w`;
+
+            document.getElementById('bottomDrawer').classList.add('hidden');
+            document.getElementById('selectedCard').classList.remove('hidden');
+            document.getElementById('mapFloatingControls').style.bottom = '275px';
+        }
+
+        function clearSelection() {
+            selectedStationId = null;
+            if (routeLine && map) {
+                map.removeLayer(routeLine);
+                routeLine = null;
+            }
+            renderStationMarkers();
+            document.getElementById('selectedCard').classList.add('hidden');
+            document.getElementById('bottomDrawer').classList.remove('hidden');
+            document.getElementById('mapFloatingControls').style.bottom = isDrawerOpen ? '315px' : '90px';
+        }
+
+        function updateNearestSummary() {
+            const quickText = document.getElementById('nearestQuickText');
+            if (filteredStations.length === 0) {
+                quickText.textContent = onlyFreeEbikeMode
+                    ? '반경 내 무료 전기자전거 스테이션 없음'
+                    : '반경 내 이용 가능한 스테이션 없음';
+                return;
+            }
+            const nearest = filteredStations[0];
+            const bikeLabel = nearest.isFreeEbikeOnly
+                ? `⚡${nearest.ebikes}대 무료`
+                : (nearest.ebikes > 0 ? `🚲${nearest.classicBikes} ⚡${nearest.ebikes}` : `🚲${nearest.classicBikes}대`);
+            quickText.textContent = `최단 도보 ${nearest.walkMinutes}분 (${nearest.distText}) · ${bikeLabel}`;
+        }
+
+        function renderDrawerList() {
+            const container = document.getElementById('drawerListContainer');
+            if (filteredStations.length === 0) {
+                container.innerHTML = `
+                    <div class="p-6 text-center text-xs text-slate-500">
+                        조건에 맞는 스테이션이 없습니다. 상단에서 <strong>도보 거리 범위</strong>를 넓혀보세요.
+                    </div>`;
+                return;
+            }
+
+            container.innerHTML = filteredStations.slice(0, 30).map((st, idx) => {
+                const badgeHtml = st.isFreeEbikeOnly
+                    ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800">⚡ ${st.ebikes}대 (무료)</span>`
+                    : `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">🚲 ${st.classicBikes}대${st.ebikes > 0 ? ` · ⚡ ${st.ebikes}대` : ''}</span>`;
+
+                return `
+                    <button type="button" data-station-id="${escapeHtml(st.id)}"
+                        class="drawer-station-item w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 active:bg-slate-100 transition-colors">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="text-xs font-extrabold text-bluebikes-navy">#${idx + 1}</span>
+                                <span class="text-xs sm:text-sm font-bold text-slate-800 truncate">${escapeHtml(st.name)}</span>
+                            </div>
+                            <div class="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                                <span>도보 <strong class="text-slate-800">${st.timeText}</strong> (${st.distText})</span>
+                                <span>· 빈 도크 ${st.docks}개</span>
+                            </div>
+                        </div>
+                        <div class="shrink-0">
+                            ${badgeHtml}
+                        </div>
+                    </button>
+                `;
+            }).join('');
+
+            container.querySelectorAll('.drawer-station-item').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const target = filteredStations.find(s => s.id === btn.dataset.stationId);
+                    if (target) selectStation(target, true);
+                });
+            });
+        }
+
+        function fitMapToNearbyStations() {
+            if (!map) return;
+            const points = [[userLocation.lat, userLocation.lon]];
+            filteredStations.slice(0, 12).forEach(st => {
+                points.push([st.lat, st.lon]);
+            });
+            if (points.length === 1) {
+                map.setView([userLocation.lat, userLocation.lon], 15);
+                return;
+            }
+            const bounds = L.latLngBounds(points);
+            map.fitBounds(bounds, { padding: [85, 85], maxZoom: 16 });
+        }
+
+        // ==========================================
+        // 6. 고정밀 GPS 위치 감지 및 정확한 좌표 보정
+        // ==========================================
+        function applyGpsPosition(pos, autoFit) {
+            const newAcc = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 9999;
+            const prevAcc = userLocation.isGps && typeof userLocation.accuracy === 'number' ? userLocation.accuracy : 9999;
+
+            // 이미 더 정밀한 GPS 좌표가 잡혀 있는데 훨씬 부정확한 셀/IP 기반 좌표가 나중에 들어오면 무시
+            if (userLocation.isGps && prevAcc <= 60 && newAcc > prevAcc * 2) {
+                return;
+            }
+
+            const isFirstGpsFix = !userLocation.isGps;
+            const movedSignificantly = getStraightMeters(
+                userLocation.lat,
+                userLocation.lon,
+                pos.coords.latitude,
+                pos.coords.longitude
+            ) > 15;
+
+            userLocation = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                name: '현재 내 위치',
+                isGps: true,
+                accuracy: newAcc
+            };
+
+            const toast = document.getElementById('locationGuideToast');
+            const text = document.getElementById('locationGuideText');
+
+            if (newAcc > 80) {
+                text.textContent = `⚠️ 현재 GPS 오차 범위가 ±${Math.round(newAcc)}m입니다. 지도를 터치하거나 파란 핀을 드래그하면 더 정확히 맞출 수 있습니다.`;
+                toast.classList.remove('hidden');
+            } else {
+                toast.classList.add('hidden');
+            }
+
+            if (isFirstGpsFix || movedSignificantly || newAcc < prevAcc) {
+                updateUserMarker(isFirstGpsFix);
+                refreshFilteredView(isFirstGpsFix && autoFit);
+            }
+        }
+
+        function requestUserGPS(autoFit = true) {
+            if (!navigator.geolocation) {
+                handleGpsFallback('이 브라우저는 GPS를 지원하지 않습니다. 지도를 터치하거나 파란 핀을 드래그해 내 위치를 지정하세요.');
+                return;
+            }
+
+            if (geoWatchId !== null) {
+                navigator.geolocation.clearWatch(geoWatchId);
+                geoWatchId = null;
+            }
+
+            // 새 요청 시 기존 위치 상태 초기화하여 최신 고정밀 좌표를 우선 수용
+            userLocation.isGps = false;
+            userLocation.accuracy = null;
+
+            const pill = document.getElementById('locationSourcePill');
+            pill.textContent = '🛰️ 정밀 위치 측정 중...';
+
+            const geoOptions = {
+                enableHighAccuracy: true,
+                timeout: 15000,
+                maximumAge: 0
+            };
+
+            // 1) 즉시 고정밀 1회 위치 요청
+            navigator.geolocation.getCurrentPosition(
+                (pos) => applyGpsPosition(pos, autoFit),
+                () => {},
+                geoOptions
+            );
+
+            // 2) 연속 감시로 위성/Wi-Fi 정밀도가 올라갈 때마다 자동 보정
+            geoWatchId = navigator.geolocation.watchPosition(
+                (pos) => applyGpsPosition(pos, autoFit),
+                (err) => {
+                    if (!userLocation.isGps) {
+                        const reason = err && err.code === 1
+                            ? '위치 권한이 차단되어 있습니다. 브라우저 주소창 자물쇠 아이콘에서 위치 권한을 허용하거나 지도를 터치해 내 위치를 지정하세요.'
+                            : 'GPS 신호를 잡지 못했습니다. 지도를 터치하거나 파란 핀을 드래그해 내 위치를 지정하세요.';
+                        handleGpsFallback(reason);
+                    }
+                },
+                geoOptions
+            );
+        }
+
+        function handleGpsFallback(message) {
+            const toast = document.getElementById('locationGuideToast');
+            const text = document.getElementById('locationGuideText');
+            text.textContent = message;
+            toast.classList.remove('hidden');
+            updateUserMarker(true);
+            refreshFilteredView(true);
+        }
+
+        // ==========================================
+        // 7. 이벤트 바인딩 및 앱 시작
+        // ==========================================
+        function updateModeToggleButtons() {
+            const modeAllBtn = document.getElementById('modeAllBtn');
+            const modeFreeEbikeBtn = document.getElementById('modeFreeEbikeBtn');
+            const headerIcon = document.getElementById('headerModeIcon');
+            const headerTitle = document.getElementById('headerTitle');
+
+            if (onlyFreeEbikeMode) {
+                modeAllBtn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 transition-all';
+                modeFreeEbikeBtn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600 text-white shadow-xs transition-all';
+                headerIcon.textContent = '⚡';
+                headerIcon.className = 'inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-bold shadow-xs';
+                headerTitle.textContent = '무료 전기자전거 지도';
+            } else {
+                modeAllBtn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-bluebikes-cyan text-white shadow-xs transition-all';
+                modeFreeEbikeBtn.className = 'px-2.5 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 transition-all';
+                headerIcon.textContent = '🚲';
+                headerIcon.className = 'inline-flex items-center justify-center w-6 h-6 rounded-full bg-bluebikes-cyan text-white text-xs font-bold shadow-xs';
+                headerTitle.textContent = '블루바이크 스테이션 지도';
+            }
+        }
+
+        function bindEvents() {
+            updateModeToggleButtons();
+
+            document.getElementById('modeAllBtn').addEventListener('click', () => {
+                if (!onlyFreeEbikeMode) return;
+                onlyFreeEbikeMode = false;
+                updateModeToggleButtons();
+                refreshFilteredView(false);
+            });
+
+            document.getElementById('modeFreeEbikeBtn').addEventListener('click', () => {
+                if (onlyFreeEbikeMode) return;
+                onlyFreeEbikeMode = true;
+                updateModeToggleButtons();
+                refreshFilteredView(false);
+            });
+
+            document.getElementById('refreshBtn').addEventListener('click', () => {
+                fetchBluebikesData();
+            });
+
+            document.getElementById('tipToggleBtn').addEventListener('click', () => {
+                document.getElementById('tipBanner').classList.toggle('hidden');
+            });
+
+            document.getElementById('myLocationBtn').addEventListener('click', () => {
+                requestUserGPS(true);
+            });
+
+            document.getElementById('fitAllBtn').addEventListener('click', () => {
+                clearSelection();
+                fitMapToNearbyStations();
+            });
+
+            document.getElementById('closeCardBtn').addEventListener('click', () => {
+                clearSelection();
+            });
+
+            document.getElementById('drawerToggleBtn').addEventListener('click', () => {
+                isDrawerOpen = !isDrawerOpen;
+                const container = document.getElementById('drawerListContainer');
+                const chevron = document.getElementById('drawerChevron');
+                const label = document.getElementById('drawerToggleLabel');
+
+                if (isDrawerOpen) {
+                    container.classList.remove('hidden');
+                    chevron.classList.add('rotate-180');
+                    label.textContent = '접기';
+                    document.getElementById('mapFloatingControls').style.bottom = '315px';
+                } else {
+                    container.classList.add('hidden');
+                    chevron.classList.remove('rotate-180');
+                    label.textContent = '목록 보기';
+                    document.getElementById('mapFloatingControls').style.bottom = '90px';
+                }
+            });
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initMap();
+            bindEvents();
+            fetchBluebikesData();
+            requestUserGPS(true);
+        });
+    </script>
+</body>
+</html>
